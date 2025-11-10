@@ -81,6 +81,7 @@
     if (socket && socket.readyState === WebSocket.OPEN) {
       logs.value = '>>> 发送测试任务...\n';
       const task = {
+        type: 'run_test', // 新增消息类型
         steps: steps.value
       };
       socket.send(JSON.stringify(task));
@@ -91,7 +92,6 @@
 
   onMounted(() => {
     logs.value = '>>> 正在尝试连接到后端...\n';
-    // 这里的端口是8000，必须要与后端端口一致
     socket = new WebSocket('ws://127.0.0.1:8000/ws/runner/frontend/');
 
     socket.onopen = () => {
@@ -99,9 +99,21 @@
       logs.value += '>>> WebSocket 连接成功！\n';
     };
 
-    // 修正下面这一行
     socket.onmessage = (event) => {
-      logs.value += `[日志] ${event.data}\n`;
+      const data = JSON.parse(event.data); // 解析JSON数据
+      switch (data.type) {
+        case 'task_created':
+          logs.value += `[任务创建] ${data.message}\n`;
+          break;
+        case 'status_update':
+          logs.value += `[任务 ${data.test_run_id} 状态] ${data.message}\n`;
+          break;
+        case 'task_finished_notification':
+          logs.value += `[任务 ${data.test_run_id} 结束] 状态: ${data.status}, 消息: ${data.message}\n`;
+          break;
+        default:
+          logs.value += `[未知消息] ${event.data}\n`;
+      }
     };
 
     socket.onclose = () => {
