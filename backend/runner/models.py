@@ -1,5 +1,5 @@
 from django.db import models
-
+from django.utils import timezone
 class Executor(models.Model):
     """
     执行器模型，用于记录和管理所有可用的执行器。
@@ -11,11 +11,14 @@ class Executor(models.Model):
     ]
     # 使用客户端生成的唯一ID作为主键，确保稳定性
     worker_id = models.CharField(max_length=100, unique=True, primary_key=True)
+    name = models.CharField(max_length=100, blank=True, verbose_name="执行器名称")
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='offline')
     last_seen = models.DateTimeField(auto_now=True, verbose_name="最后心跳时间")
-
+    created_at = models.DateTimeField(default=timezone.now,verbose_name="创建时间")
+    capabilities = models.JSONField(default=list, blank=True, verbose_name="执行能力")
     def __str__(self):
-        return f"Executor ({self.worker_id})"
+        name_display = self.name if self.name else self.worker_id
+        return f"执行器 {name_display} ({self.status})"
 
 class TestCaseRun(models.Model):
     """

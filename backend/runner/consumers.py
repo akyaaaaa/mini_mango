@@ -69,7 +69,12 @@ class TestConsumer(AsyncWebsocketConsumer):
                 self.worker_id = data.get('worker_id')
                 if self.worker_id:
                     # 注册或更新执行器状态为 online
-                    await self._get_or_create_executor(self.worker_id, 'online')
+                    await self._get_or_create_executor(
+                        self.worker_id,
+                        'online',
+                        name=data.get('name'),
+                        capabilities=data.get('capabilities', [])
+                        )
                     print(f"Executor {self.worker_id} registered/updated to online.")
                 else:
                     print("Executor registration failed: worker_id missing.")
@@ -162,13 +167,22 @@ class TestConsumer(AsyncWebsocketConsumer):
     # --- Database Helper Methods ---
 
     @database_sync_to_async
-    def _get_or_create_executor(self, worker_id, status='online'):
+    def _get_or_create_executor(self, worker_id, status='online',**kwargs):
         executor, created = Executor.objects.get_or_create(
             worker_id=worker_id,
-            defaults={'status': status}
+            defaults={
+                'status': status,
+                'name': kwargs.get('name', f'执行器-{worker_id[:8]}'),
+                'capabilities': kwargs.get('capabilities', [])
+                }
         )
         if not created:
             executor.status = status
+            # 更新其他信息
+            if kwargs.get('name'):
+                executor.name = kwargs.get('name')
+            if kwargs.get('capabilities'):
+                executor.capabilities = kwargs.get('capabilities')
             executor.save()
         return executor
 
