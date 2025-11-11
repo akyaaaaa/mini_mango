@@ -10,11 +10,15 @@ BACKEND_URL = "ws://127.0.0.1:8000/ws/runner/executor/"
 # 生成一个全局唯一的WORKER_ID
 WORKER_ID = str(uuid.uuid4())
 
-async def run_test(websocket, steps):
+async def run_test(websocket, test_run_id,steps):
     """
   接收到测试步骤后，启动Playwright执行任务
   """
-    await websocket.send(json.dumps({"type": "status", "message": f"执行器 {WORKER_ID} 收到任务，正在启动浏览器..."}))
+    await websocket.send(json.dumps({
+        "type": "status", 
+        "test_run_id": test_run_id,  # 包含 test_run_id
+        "message": f"执行器 {WORKER_ID} 收到任务，正在启动浏览器..."
+    }))
     try:
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=False)  # headless=False可以让我们看到浏览器界面
@@ -26,8 +30,12 @@ async def run_test(websocket, steps):
                 selector = step.get("selector")
                 value = step.get("value")
 
-                await websocket.send(json.dumps({"type": "status", "message": f"执行器 {WORKER_ID} 正在执行: {action}"}))
-
+                # await websocket.send(json.dumps({"type": "status", "message": f"执行器 {WORKER_ID} 正在执行: {action}"}))
+                await websocket.send(json.dumps({
+                    "type": "status",
+                    "test_run_id": test_run_id,  # 添加这一行
+                    "message": f"执行器 {WORKER_ID} 正在执行: {action}"
+                }))
                 if action == "GOTO":
                     await page.goto(value)
                 elif action == "CLICK":
@@ -44,11 +52,20 @@ async def run_test(websocket, steps):
 
             await asyncio.sleep(3)  # 等待3秒，方便我们观察结果
             await browser.close()
-            await websocket.send(json.dumps({"type": "status", "message": f"执行器 {WORKER_ID} 测试执行完毕。"}))
+            # await websocket.send(json.dumps({"type": "status", "message": f"执行器 {WORKER_ID} 测试执行完毕。"}))
+            await websocket.send(json.dumps({
+                "type": "task_completed",
+                "test_run_id": test_run_id,
+                "message": f"任务 {test_run_id} 执行完成"
+            }))
 
     except Exception as e:
-        await websocket.send(json.dumps({"type": "status", "message": f"!!! 执行器 {WORKER_ID} 执行出错: {e}"}))
-
+        # await websocket.send(json.dumps({"type": "status", "message": f"!!! 执行器 {WORKER_ID} 执行出错: {e}"}))
+        await websocket.send(json.dumps({
+            "type": "task_failed", 
+            "test_run_id": test_run_id,
+            "message": f"任务 {test_run_id} 执行失败: {e}"
+        }))
 
 async def main():
     """
@@ -60,14 +77,15 @@ async def main():
                 # 注册执行器
                 await websocket.send(json.dumps({"type": "register", "worker_id": WORKER_ID}))
                 print(f"执行器 {WORKER_ID} 成功连接到后端服务并注册，等待任务...")
-
+                # async for 中 message 用过就会消失
                 async for message in websocket:
-                    print(f"执行器 {WORKER_ID} 收到任务: {message}")
                     try:
                         data = json.loads(message)
-                        if "steps" in data:
-                            # 发现是测试任务，调用执行函数
-                            await run_test(websocket, data["steps"])
+                        message_type = data.get('type')
+                        if message_type == 'execute_task':
+                            # 传递 test_run_id 给 run_test 函数
+                            await run_test(websocket, data.get('test_run_id'), data.get('steps'))
+                        print(f"执行器 {WORKER_ID} 收到任务: {message}")
                     except json.JSONDecodeError:
                         print(f"执行器 {WORKER_ID} 无法解析收到的消息: {message}")
 

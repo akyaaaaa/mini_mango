@@ -1,0 +1,13 @@
+{
+	"folders": [
+		{
+			"path": "backend"
+		},
+		{
+			"path": "executor"
+		},
+		{
+			"path": "frontend"
+		}
+	]
+}

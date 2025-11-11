@@ -43,7 +43,7 @@ class TestConsumer(AsyncWebsocketConsumer):
 
         if self.role == 'frontend':
             if message_type == 'run_test': # 前端发送运行测试的请求
-                # 创建新的待处理任务
+                # 创建新的待处理任务，这里是把前端发送过来的步骤存入了数据库，且状态改为了pending
                 new_run = await database_sync_to_async(TestCaseRun.objects.create)(
                     steps_data=data['steps'],
                     status='pending'
@@ -76,16 +76,26 @@ class TestConsumer(AsyncWebsocketConsumer):
                     await self.close() # 关闭连接如果注册信息不完整
             elif message_type == 'status': # 执行器发送状态更新
                 # 转发状态给前端组
-                await self.channel_layer.group_send(
-                    'frontend_group',
-                    {
-                        'type': 'status.forward',
-                        'message': data.get('message'),
-                        'test_run_id': data.get('test_run_id') # 假设执行器会带上任务ID
-                    }
-                )
-                # 可以在这里更新 TestCaseRun 的状态，如果执行器发送了更详细的状态
-                # 例如：await self._update_test_run_status(data.get('test_run_id'), 'running', message=data.get('message'))
+                if data.get('test_run_id'):
+                    await self.channel_layer.group_send(
+                        'frontend_group',
+                        {
+                            'type': 'status.forward',
+                            'message': data.get('message'),
+                            'test_run_id': data.get('test_run_id') # 假设执行器会带上任务ID
+                        }
+                    )
+                    # 可以在这里更新 TestCaseRun 的状态，如果执行器发送了更详细的状态
+                    # 例如：await self._update_test_run_status(data.get('test_run_id'), 'running', message=data.get('message'))
+                else:
+                    await self.channel_layer.group_send(
+                        'frontend_group',
+                        {
+                            'type': 'status.forward',
+                            'message': data.get('message'),
+                            # 发的普通消息没有任务id
+                        }
+                    )
             elif message_type == 'task_completed' or message_type == 'task_failed':
                 # 执行器报告任务完成或失败
                 status = 'completed' if message_type == 'task_completed' else 'failed'
@@ -101,7 +111,7 @@ class TestConsumer(AsyncWebsocketConsumer):
                             'message': data.get('message', f"任务 {test_run_id} {status}.")
                         }
                     )
-                await self._update_executor_status(self.worker_id, 'idle') # 任务完成后设为空闲
+                await self._update_executor_status(self.worker_id, 'online') # 任务完成后设为在线
             # else: handle other executor messages if any
 
     # --- Group Message Handlers ---
@@ -175,6 +185,10 @@ class TestConsumer(AsyncWebsocketConsumer):
     @database_sync_to_async
     def _claim_task(self, test_run_id):
         with transaction.atomic():
+            """
+            select_for_update(),行级排他锁
+            transaction.atomic() —— 数据库事务,意思是只有所包含事务全部成功执行完了，才会生效，要是其中一行代码错误，那么其它所有代码产生的效果都将回滚
+            """
             # 尝试获取指定ID的待处理任务，并锁定
             task = TestCaseRun.objects.select_for_update().filter(
                 id=test_run_id,
@@ -190,6 +204,7 @@ class TestConsumer(AsyncWebsocketConsumer):
                 executor_instance.status = 'busy'
                 executor_instance.save()
                 return task
+        # 没有抢到的直接返回空
         return None
 
     @database_sync_to_async
