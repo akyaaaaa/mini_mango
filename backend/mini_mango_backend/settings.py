@@ -38,8 +38,19 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "corsheaders",
-    "runner"
+    "runner",
+    "django_rq"
 ]
+
+RQ_QUEUES = {
+    'default': {
+        'HOST': 'redis-14866.crce178.ap-east-1-1.ec2.cloud.redislabs.com',
+        'PORT': 14866,
+        'DB': 0,
+        'PASSWORD': 'EhYaj5toT2CGKHiIFwgDQ7SPt9FLC2oU',
+        'DEFAULT_TIMEOUT': 360,
+    }
+}
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

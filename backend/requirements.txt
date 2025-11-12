@@ -1,4 +1,7 @@
 Django~=4.0
 channels~=4.0
 daphne~=4.0
-djangorestframework~=3.0
+djangorestframework~=3.14
+rq~=2.6
+redis~=5.0
+django-rq
