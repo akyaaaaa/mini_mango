@@ -43,10 +43,14 @@ class TestConsumer(AsyncWebsocketConsumer):
 
         if self.role == 'frontend':
             if message_type == 'run_test': # 前端发送运行测试的请求
-                # 创建新的待处理任务，这里是把前端发送过来的步骤存入了数据库，且状态改为了pending
+                # 检查是否是用例执行
+                test_case_id = data.get('test_case_id')
+                
+                # 创建新的待处理任务
                 new_run = await database_sync_to_async(TestCaseRun.objects.create)(
                     steps_data=data['steps'],
-                    status='pending'
+                    status='pending',
+                    test_case_id=test_case_id if test_case_id else None
                 )
                 # 通知执行器组有新任务
                 await self.channel_layer.group_send(
@@ -185,7 +189,7 @@ class TestConsumer(AsyncWebsocketConsumer):
                 executor.capabilities = kwargs.get('capabilities')
             executor.save()
         return executor
-
+    
     @database_sync_to_async
     def _update_executor_status(self, worker_id, status):
         try:
