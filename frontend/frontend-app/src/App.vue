@@ -224,6 +224,7 @@ const deleteTestCase = async (testCaseId) => {
 const runSelectedTestCases = () => {
   if (socket && socket.readyState === WebSocket.OPEN) {
     const selectedCases = testCases.value.filter(tc => 
+    // selectedTestCases.value.includes(...)：检查这个 id 是否存在于已选 ID 数组中
       selectedTestCases.value.includes(tc.id)
     );
     

@@ -1,0 +1,1 @@
+连接redis rq worker --url redis://:EhYaj5toT2CGKHiIFwgDQ7SPt9FLC2oU@redis-14866.crce178.ap-east-1-1.ec2.cloud.redislabs.com:14866 -w rq.worker.SpawnWorker

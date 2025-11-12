@@ -113,7 +113,7 @@ async def main():
                     }
                     ))
                 print(f"执行器 {WORKER_ID} 成功连接到后端服务并注册，等待任务...")
-                # async for 中 message 用过就会消失
+                # async for 中 message 用过就会消失，执行器启动后就一直在等待消息
                 async for message in websocket:
                     try:
                         data = json.loads(message)
