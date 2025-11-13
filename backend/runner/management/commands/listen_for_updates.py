@@ -5,8 +5,8 @@ from channels.layers import get_channel_layer
 from asgiref.sync import async_to_sync
 from django.conf import settings
 '''
-执行器 在执行任务时，将状态更新发布到一个特定的 Redis 频道（我命名为 task_status）。
-后端 启动一个独立的监听进程，专门 订阅 这个频道。一旦收到消息，就通过它与前端保持的 WebSocket 连接，将消息转发给前端。
+执行器 在执行任务时，将状态更新发布到一个特定的 Redis 频道（命名为 task_status）。
+后端 启动一个独立的监听进程（此进程。通过python manage.py listen_for_updates开启），专门 订阅 这个频道。一旦收到消息，就通过它与前端保持的 WebSocket 连接，将消息转发给前端。
 '''
 class Command(BaseCommand):
     help = 'Listens for Redis Pub/Sub messages and forwards them to Channels.'

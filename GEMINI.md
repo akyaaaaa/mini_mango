@@ -20,20 +20,6 @@ Mini Mango 是一个基于 Web 的自动化工具，允许用户创建、管理�
 4.  **执行器**（RQ worker）从 Redis 中取出作业，使用 Playwright 启动浏览器，并执行测试步骤。
 5.  在执行过程中，执行器将实时状态更新发布到 **Redis Pub/Sub 频道**。
 6.  **后端**中的一个监听进程订阅此频道，接收状态更新，并通过 WebSocket 将其转发到**前端**以显示在日志中。
-7.  架构为“生产者-消费者”模式。
-
-       1. 解耦 (Decoupling)：后端 作为 生产者，唯一的职责就是把任务（比如“请执行这套测试步骤”）扔进 Redis
-          队列里，然后就可以不管了。执行器 作为 消费者，唯一的职责就是不断地从 Redis
-          队列里取任务来执行。两者之间完全独立，互不关心对方是否在线。
-       2. 选择合适的工具：您提到了 rq worker，这让我确定使用 rq (Redis Queue) 这个库。它是 Python
-          中非常流行和轻量级的任务队列库，并且通过 django-rq 可以与 Django 项目无缝集成。
-       3. 解决状态回报问题：解耦后，执行器 不再与 后端
-          有直接连接，那么它如何将“执行到第几步了”、“任务成功/失败”这些状态实时返回给前端呢？答案是使用 发布/订阅
-          (Pub/Sub) 模式。
-           * 执行器 在执行任务时，将状态更新发布到一个特定的 Redis 频道（我命名为 task_status）。
-           * 后端 启动一个独立的监听进程，专门 订阅 这个频道。一旦收到消息，就通过它与前端保持的 WebSocket
-             连接，将消息转发给前端。
-
 
 这种架构实现了更好的可伸缩性和弹性，因为后端和执行器之间没有直接耦合。
 
@@ -98,7 +84,7 @@ Mini Mango 是一个基于 Web 的自动化工具，允许用户创建、管理�
 
 ### 执行器
 
-执行器是一个 Redis 队列 (RQ) worker。
+执行器是一个自定义的、支持并发的异步 worker。它能够同时运行多个浏览器实例，在单个用例的IO等待期间，CPU资源会被用来处理其他用例，从而极大地提高了测试吞吐量。
 
 1.  **导航到执行器目录：**
     ```bash
@@ -115,17 +101,14 @@ Mini Mango 是一个基于 Web 的自动化工具，允许用户创建、管理�
     playwright install
     ```
 
-4.  **运行 RQ worker：**
-    
+4.  **运行自定义的异步 worker：**
     ```bash
-    rq worker --url "redis://:EhYaj5toT2CGKHiIFwgDQ7SPt9FLC2oU@redis-14866.crce178.ap-east-1-1.ec2.cloud.redislabs.com:14866" -w rq.worker.SimpleWorker
+    python run_worker.py
     ```
-    **注意：** 为了安全起见，建议使用环境变量管理 Redis URL 和凭据，而不是将其硬编码在命令中。
-
-worker 将连接到 Redis 并开始处理队列中的作业。您可以运行多个执行器实例以并行处理任务。
+    worker 启动后，将开始从 Redis 队列中拉取任务，并根据 `run_worker.py` 中 `MAX_CONCURRENT_TASKS` 的设置（默认为5）来并发地执行它们。
 
 ## 开发约定
 
 *   **后端**：遵循标准的 Django 约定。`runner` 应用程序包含 WebSocket consumer 和 `listen_for_updates` 管理命令，用于处理实时通信。
 *   **前端**：使用 Vue.js 的 Composition API (`<script setup>`)。
-*   **执行器**：执行器是一个 `rq` worker。核心任务逻辑在 `tasks.py` 中定义。此文件包含 `run_test_from_redis` 函数，该函数由后端排队并由 worker 执行。
+*   **执行器**：执行器是一个由 `run_worker.py` 脚本驱动的自定义异步 worker。`run_worker.py` 负责管理 `asyncio` 事件循环和并发任务池，从 Redis 队列中拉取作业。核心的异步测试逻辑在 `tasks.py` 的 `run_test_from_redis` 函数中定义。

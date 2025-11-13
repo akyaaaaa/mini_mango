@@ -41,7 +41,7 @@ INSTALLED_APPS = [
     "runner",
     "django_rq"
 ]
-
+# RQ（Redis Queue） 是一个基于 Redis 的轻量级 Python 任务队列库。它允许你把耗时操作（如发送邮件、处理文件）放到后台异步执行。RQ 依赖 Redis 作为消息代理（broker） 来存储任务队列。
 RQ_QUEUES = {
     'default': {
         'HOST': 'redis-14866.crce178.ap-east-1-1.ec2.cloud.redislabs.com',
