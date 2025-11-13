@@ -100,8 +100,9 @@ Mini Mango 是一个基于 Web 的自动化工具，允许用户创建、管理�
     ```
 
 4.  **运行 RQ worker：**
+    
     ```bash
-    rq worker --url "redis://:EhYaj5toT2CGKHiIFwgDQ7SPt9FLC2oU@redis-14866.crce178.ap-east-1-1.ec2.cloud.redislabs.com:14866"
+    rq worker --url "redis://:EhYaj5toT2CGKHiIFwgDQ7SPt9FLC2oU@redis-14866.crce178.ap-east-1-1.ec2.cloud.redislabs.com:14866" -w rq.worker.SimpleWorker
     ```
     **注意：** 为了安全起见，建议使用环境变量管理 Redis URL 和凭据，而不是将其硬编码在命令中。
 
