@@ -19,7 +19,10 @@ class Command(BaseCommand):
             db=redis_conf.get('DB', 0),
             password=redis_conf.get('PASSWORD')
         )
+        # pubsub()创建一个 Pub/Sub（发布/订阅）客户端对象，用于订阅频道和接收发布到频道的消息。
+        # 参数的意思是忽略 `type: 'subscribe'` 的消息（订阅确认消息）
         p = r.pubsub(ignore_subscribe_messages=True)
+        # 订阅了task_status频道，如果频道不存在，会自动创建
         p.subscribe('task_status')
 
         self.stdout.write(self.style.SUCCESS('Listening for status updates...'))
@@ -27,16 +30,17 @@ class Command(BaseCommand):
         for message in p.listen():
             try:
                 data = json.loads(message['data'])
+                #  获取 Django Channels 层
                 channel_layer = get_channel_layer()
                 
                 message_type = data.get('type')
                 test_run_id = data.get('test_run_id')
-                
+                # 转发到 Django Channels
                 if message_type == 'status_update':
                     async_to_sync(channel_layer.group_send)(
                         'frontend_group',
                         {
-                            'type': 'status.forward',
+                            'type': 'status_forward',
                             'test_run_id': test_run_id,
                             'message': data.get('message')
                         }

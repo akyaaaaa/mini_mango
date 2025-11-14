@@ -3,25 +3,26 @@ import asyncio
 from redis.asyncio import Redis
 from playwright.async_api import async_playwright
 
-# Redis connection details
+# Redis 连接详细信息
 REDIS_HOST = 'redis-14866.crce178.ap-east-1-1.ec2.cloud.redislabs.com'
 REDIS_PORT = 14866
 REDIS_PASSWORD = 'EhYaj5toT2CGKHiIFwgDQ7SPt9FLC2oU'
 REDIS_DB = 0
 
 async def publish_status(redis_client, test_run_id, message_type, message):
-    """Asynchronously publishes a status update to the Redis 'task_status' channel."""
+    """异步将状态更新发布到 Redis 'task_status' 通道."""
     payload = {
         'type': message_type,
         'test_run_id': test_run_id,
         'message': message
     }
+    # 创建了一个'task_status' 频道。因为这个'task_status' 频道在listen_for_updates.py中已经创建。所以直接用
     await redis_client.publish('task_status', json.dumps(payload))
 
 async def run_test_from_redis(job_id, test_run_id, steps):
     """
-    The main async task function.
-    Uses the official redis-py async client (`redis.asyncio`).
+    主要的异步任务函数。
+    使用官方的 redis-py 异步客户端（`redis.asyncio`）。
     """
     redis_client = Redis(host=REDIS_HOST, port=REDIS_PORT, password=REDIS_PASSWORD, db=REDIS_DB, decode_responses=True)
     
@@ -53,7 +54,7 @@ async def run_test_from_redis(job_id, test_run_id, steps):
                         await publish_status(redis_client, test_run_id, 'status_update', f"Job {job_id}: !!! 断言失败: 元素 '{selector}' 不包含文本 '{value}'")
                         raise AssertionError(f"Assertion failed for selector '{selector}'")
             
-            await asyncio.sleep(3) # Keep browser open for 3 seconds to see the result
+            await asyncio.sleep(3) # 保持浏览器打开 3 秒即可查看结果
             await browser.close()
             await publish_status(redis_client, test_run_id, 'task_completed', f"任务 {test_run_id} (Job:{job_id}) 执行完成")
 

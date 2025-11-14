@@ -132,10 +132,17 @@ STATIC_URL = "static/"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Build Redis URI from RQ_QUEUES for the channel layer to ensure consistency
+redis_conf = RQ_QUEUES['default']
+redis_uri = f"redis://:{redis_conf['PASSWORD']}@{redis_conf['HOST']}:{redis_conf['PORT']}/{redis_conf.get('DB', 0)}"
+
 CHANNEL_LAYERS = {
     "default": {
-        "BACKEND": "channels.layers.InMemoryChannelLayer"
-    }
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {
+            "hosts": [redis_uri],
+        },
+    },
 }
 
 

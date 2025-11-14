@@ -5,3 +5,4 @@ djangorestframework~=3.14
 rq~=2.6
 redis~=5.0
 django-rq
+channels_redis

@@ -1,206 +1,117 @@
 <template>
-  <div id="app">
-    <header>
+  <div id="app-container">
+    <header class="app-header">
       <h1>Mini Mango</h1>
     </header>
-    <main>
-      <!-- 用例管理区域 -->
-      <div class="test-case-management">
-        <h2>测试用例管理</h2>
-        
-        <!-- 保存当前步骤为用例 -->
-        <div class="save-test-case">
-          <div class="form-group">
-            <input v-model="newTestCaseName" placeholder="用例名称" class="test-case-input" />
-            <textarea v-model="newTestCaseDesc" placeholder="用例描述（可选）" class="test-case-textarea"></textarea>
-            <button @click="saveTestCase" :disabled="steps.length === 0 || !newTestCaseName.trim()" class="btn-save">
-              保存为测试用例
+
+    <main class="main-content">
+      <!-- 用例面板 -->
+      <div class="panel test-case-panel">
+        <div class="panel-header">
+          <h2>测试用例</h2>
+          <div class="actions">
+            <button @click="showNewCaseModal = true" class="btn btn-add">
+              新增用例
+            </button>
+            <button @click="runSelectedTestCases" :disabled="selectedTestCases.length === 0 || !isConnected" class="btn btn-execute">
+              运行选中 ({{ selectedTestCases.length }})
             </button>
           </div>
         </div>
-        
-        <!-- 用例列表 -->
-        <div class="test-case-list">
-          <h3>可用测试用例</h3>
-          <div v-if="loadingTestCases" class="loading">加载中...</div>
-          <div v-else-if="testCases.length === 0" class="no-test-cases">暂无测试用例</div>
-          <div v-else>
+        <div class="panel-body">
+          <div v-if="loadingTestCases" class="loading-placeholder">加载中...</div>
+          <div v-else-if="testCases.length === 0" class="loading-placeholder">暂无测试用例</div>
+          <div v-else class="test-case-list">
             <div v-for="testCase in testCases" :key="testCase.id" class="test-case-item">
-              <label class="test-case-label">
-                <input 
-                  type="checkbox" 
-                  :value="testCase.id" 
-                  v-model="selectedTestCases"
-                  class="test-case-checkbox"
-                />
-                <span class="test-case-info">
-                  <strong>{{ testCase.name }}</strong>
-                  <span v-if="testCase.description" class="test-case-description">{{ testCase.description }}</span>
-                  <span class="test-case-steps-count">({{ testCase.steps_data.length }}个步骤)</span>
-                </span>
-              </label>
-              <button @click="deleteTestCase(testCase.id)" class="btn-delete-small">删除</button>
+              <input 
+                type="checkbox" 
+                :value="testCase.id" 
+                v-model="selectedTestCases"
+                class="case-checkbox"
+              />
+              <div class="case-info">
+                <strong class="case-name">{{ testCase.name }}</strong>
+                <span v-if="testCase.description" class="case-description">{{ testCase.description }}</span>
+              </div>
+              <button @click="deleteTestCase(testCase.id)" class="btn-delete">删除</button>
             </div>
           </div>
         </div>
-        
-        <!-- 执行选中的用例 -->
-        <div class="execute-selected" v-if="testCases.length > 0">
-          <button @click="runSelectedTestCases" :disabled="selectedTestCases.length === 0 || !isConnected" class="btn-execute">
-            执行选中的用例 ({{ selectedTestCases.length }}个)
-          </button>
+      </div>
+
+      <!-- 日志面板 -->
+      <div class="panel log-panel">
+        <div class="panel-header">
+          <h2>执行日志</h2>
         </div>
-      </div>
-
-      <!-- 测试步骤设计区域 -->
-      <div class="test-case-designer">
-        <h2>测试用例步骤</h2>
-        <div v-for="(step, index) in steps" :key="index" class="step">
-          <span>步骤 {{ index + 1 }}:</span>
-          <select v-model="step.action">
-            <option v-for="action in availableActions" :key="action" :value="action">
-              {{ action }}
-            </option>
-          </select>
-          <input
-            v-if="step.action !== 'GOTO'"
-            type="text"
-            v-model="step.selector"
-            placeholder="CSS 选择器 (例如: #my-button)"
-          />
-          <input
-            type="text"
-            v-model="step.value"
-            :placeholder="valuePlaceholder(step.action)"
-          />
-          <button @click="removeStep(index)" class="btn-remove">删除</button>
+        <div class="panel-body">
+          <textarea v-model="logs" readonly class="log-textarea"></textarea>
         </div>
-        <button @click="addStep" class="btn-add">添加步骤</button>
-      </div>
-
-      <!-- 控制按钮 -->
-      <div class="controls">
-        <button @click="runTest" :disabled="steps.length === 0 || !isConnected" class="btn-primary">
-          {{ isConnected ? '开始测试' : '连接中...' }}
-        </button>
-        <button @click="loadTestCases" class="btn-refresh">刷新用例列表</button>
-      </div>
-
-      <!-- 执行日志 -->
-      <div class="logs">
-        <h2>执行日志</h2>
-        <textarea v-model="logs" readonly></textarea>
       </div>
     </main>
+
+    <!-- 新增/编辑用例的模态框 -->
+    <TestCaseModal 
+      v-if="showNewCaseModal" 
+      @close="showNewCaseModal = false"
+      @save="handleSaveTestCase"
+    />
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue';
+import TestCaseModal from './components/TestCaseModal.vue';
 
-const availableActions = ['GOTO', 'CLICK', 'INPUT', 'ASSERT_TEXT'];
-const steps = ref([]);
+// Reactive State
 const logs = ref('');
 const isConnected = ref(false);
-let socket = null;
-
-// 用例相关
 const testCases = ref([]);
 const selectedTestCases = ref([]);
-const newTestCaseName = ref('');
-const newTestCaseDesc = ref('');
 const loadingTestCases = ref(false);
+const showNewCaseModal = ref(false);
+let socket = null;
 
-const valuePlaceholder = (action) => {
-  switch (action) {
-    case 'GOTO':
-      return 'URL (例如: https://www.google.com)';
-    case 'INPUT':
-      return '要输入的文本';
-    case 'ASSERT_TEXT':
-      return '需要断言包含的文本';
-    default:
-      return '值 (通常为空)';
-  }
-};
+// --- API & WebSocket Methods ---
 
-const addStep = () => {
-  steps.value.push({
-    action: 'GOTO',
-    selector: '',
-    value: ''
-  });
-};
-
-const removeStep = (index) => {
-  steps.value.splice(index, 1);
-};
-
-// 获取所有测试用例
 const loadTestCases = async () => {
   try {
     loadingTestCases.value = true;
     const response = await fetch('http://127.0.0.1:8000/api/test-cases/');
     if (response.ok) {
       testCases.value = await response.json();
-      logs.value += '>>> 测试用例列表刷新成功\n';
     } else {
       logs.value += '!!! 获取测试用例列表失败\n';
     }
   } catch (error) {
-    console.error('获取测试用例失败:', error);
-    logs.value += '!!! 获取测试用例列表失败: ' + error.message + '\n';
+    logs.value += `!!! 获取测试用例列表失败: ${error.message}\n`;
   } finally {
     loadingTestCases.value = false;
   }
 };
 
-// 保存当前步骤为测试用例
-const saveTestCase = async () => {
-  if (!newTestCaseName.value.trim()) {
-    alert('请输入用例名称');
-    return;
-  }
-  
-  if (steps.value.length === 0) {
-    alert('请先添加测试步骤');
-    return;
-  }
-  
+const handleSaveTestCase = async (newCaseData) => {
   try {
     const response = await fetch('http://127.0.0.1:8000/api/test-cases/', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        name: newTestCaseName.value,
-        description: newTestCaseDesc.value,
-        steps_data: steps.value,
-        is_active: true
-      })
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...newCaseData, is_active: true })
     });
     
     if (response.ok) {
-      const newCase = await response.json();
-      testCases.value.push(newCase);
-      newTestCaseName.value = '';
-      newTestCaseDesc.value = '';
       logs.value += '>>> 测试用例保存成功\n';
+      showNewCaseModal.value = false;
+      await loadTestCases(); // 重新加载列表
     } else {
       logs.value += '!!! 保存测试用例失败\n';
     }
   } catch (error) {
-    console.error('保存测试用例失败:', error);
-    logs.value += '!!! 保存测试用例失败: ' + error.message + '\n';
+    logs.value += `!!! 保存测试用例失败: ${error.message}\n`;
   }
 };
 
-// 删除测试用例
 const deleteTestCase = async (testCaseId) => {
-  if (!confirm('确定要删除这个测试用例吗？')) {
-    return;
-  }
+  if (!confirm('确定要删除这个测试用例吗？')) return;
   
   try {
     const response = await fetch(`http://127.0.0.1:8000/api/test-cases/${testCaseId}/`, {
@@ -208,63 +119,43 @@ const deleteTestCase = async (testCaseId) => {
     });
     
     if (response.ok) {
-      testCases.value = testCases.value.filter(tc => tc.id !== testCaseId);
+      logs.value += `>>> 测试用例 ${testCaseId} 删除成功\n`;
+      await loadTestCases(); // 重新加载列表
       selectedTestCases.value = selectedTestCases.value.filter(id => id !== testCaseId);
-      logs.value += '>>> 测试用例删除成功\n';
     } else {
-      logs.value += '!!! 删除测试用例失败\n';
+      logs.value += `!!! 删除测试用例 ${testCaseId} 失败\n`;
     }
   } catch (error) {
-    console.error('删除测试用例失败:', error);
-    logs.value += '!!! 删除测试用例失败: ' + error.message + '\n';
+    logs.value += `!!! 删除测试用例失败: ${error.message}\n`;
   }
 };
 
-// 执行选中的测试用例
 const runSelectedTestCases = () => {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    const selectedCases = testCases.value.filter(tc => 
-    // selectedTestCases.value.includes(...)：检查这个 id 是否存在于已选 ID 数组中
-      selectedTestCases.value.includes(tc.id)
-    );
-    
-    if (selectedCases.length === 0) {
-      logs.value += '!!! 请先选择要执行的测试用例\n';
-      return;
-    }
-    
-    logs.value = '>>> 开始执行选中的测试用例...\n';
-    
-    // 依次执行选中的用例
-    selectedCases.forEach((testCase) => {
-      const task = {
-        type: 'run_test',
-        test_case_id: testCase.id,
-        steps: testCase.steps_data,
-        test_case_name: testCase.name
-      };
-      socket.send(JSON.stringify(task));
-      logs.value += `>>> 发送用例: ${testCase.name}\n`;
-    });
-  } else {
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
     logs.value += '!!! WebSocket 未连接，无法发送任务。\n';
+    return;
   }
-};
-
-const runTest = () => {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    logs.value = '>>> 发送测试任务...\n';
+  
+  const casesToRun = testCases.value.filter(tc => selectedTestCases.value.includes(tc.id));
+  
+  if (casesToRun.length === 0) {
+    logs.value += '!!! 请先选择要执行的测试用例\n';
+    return;
+  }
+  
+  logs.value = '>>> 开始执行选中的测试用例...\n';
+  
+  casesToRun.forEach((testCase) => {
     const task = {
       type: 'run_test',
-      steps: steps.value
+      test_case_id: testCase.id,
+      steps: testCase.steps_data,
     };
     socket.send(JSON.stringify(task));
-  } else {
-    logs.value += '!!! WebSocket 未连接，无法发送任务。\n';
-  }
+    logs.value += `>>> 发送用例: ${testCase.name}\n`;
+  });
 };
 
-// WebSocket连接管理
 const connectWebSocket = () => {
   socket = new WebSocket('ws://127.0.0.1:8000/ws/runner/frontend/');
 
@@ -292,294 +183,217 @@ const connectWebSocket = () => {
 
   socket.onclose = () => {
     isConnected.value = false;
-    logs.value += '!!! WebSocket 连接已断开。\n';
-    // 自动重连
+    logs.value += '!!! WebSocket 连接已断开。5秒后尝试重连...\n';
     setTimeout(connectWebSocket, 5000);
   };
 
   socket.onerror = (error) => {
-    logs.value += `!!! WebSocket 发生错误: ${error.message}\n`;
+    logs.value += `!!! WebSocket 发生错误: ${error.message || '未知错误'}\n`;
   };
 };
 
+// --- Lifecycle Hooks ---
 onMounted(() => {
-  logs.value = '>>> 正在尝试连接到后端...\n';
+  logs.value = '>>> 正在连接到后端...\n';
   connectWebSocket();
   loadTestCases();
 });
 
 onBeforeUnmount(() => {
   if (socket) {
+    socket.onclose = null; // 防止在组件卸载后还尝试重连
     socket.close();
   }
 });
 </script>
 
 <style>
-#app {
-  font-family: Avenir, Helvetica, Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  color: #2c3e50;
-  margin: 20px;
-  max-width: 1200px;
-  margin-left: auto;
-  margin-right: auto;
+/* --- 全局和布局 --- */
+:root {
+  --primary-color: #42b983;
+  --secondary-color: #3498db;
+  --danger-color: #e74c3c;
+  --light-gray: #ecf0f1;
+  --medium-gray: #bdc3c7;
+  --dark-gray: #2c3e50;
+  --white-color: #ffffff;
+  --panel-bg: var(--white-color);
+  --app-bg: #f4f6f8;
 }
 
-header { 
-  text-align: center; 
-  margin-bottom: 20px; 
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  margin: 0;
+  background-color: var(--app-bg);
 }
 
-main { 
-  display: flex; 
-  flex-direction: column; 
-  gap: 20px; 
-}
-
-.test-case-management, .test-case-designer, .controls, .logs {
-  border: 1px solid #ccc;
-  padding: 15px;
-  border-radius: 8px;
-}
-
-.test-case-management h2, .test-case-designer h2, .logs h2 {
-  margin-top: 0; 
-  color: #2c3e50;
-}
-
-.form-group {
+#app-container {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-bottom: 15px;
+  height: 100vh;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 0 25px; /* 增加左右边距 */
 }
 
-.test-case-input, .test-case-textarea {
-  padding: 8px;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  font-size: 14px;
+.app-header {
+  text-align: center;
+  padding: 20px 0; /* 增加上下边距 */
+  color: var(--dark-gray);
+  flex-shrink: 0;
 }
 
-.test-case-input {
-  height: 35px;
+.main-content {
+  display: flex;
+  gap: 25px; /* 增大面板间距 */
+  flex-grow: 1;
+  overflow: hidden;
+  padding-bottom: 25px;
 }
 
-.test-case-textarea {
-  min-height: 60px;
-  resize: vertical;
+/* --- 面板通用样式 --- */
+.panel {
+  border: 1px solid var(--medium-gray);
+  border-radius: 12px; /* 更大的圆角 */
+  background-color: var(--panel-bg);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.test-case-list h3 {
-  margin-top: 0;
-  margin-bottom: 10px;
+.test-case-panel {
+  flex: 1 1 45%; /* 调整基础宽度 */
+}
+
+.log-panel {
+  flex: 1 1 55%;
+}
+
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 15px 20px; /* 增大header内边距 */
+  border-bottom: 1px solid var(--light-gray);
+  flex-shrink: 0;
+  flex-wrap: wrap; /* 允许换行 */
+  gap: 15px; /* 为换行和同行元素提供间距 */
+}
+
+.panel-header h2 {
+  margin: 0;
+  font-size: 1.3rem;
+  color: var(--dark-gray);
+}
+
+.panel-body {
+  padding: 20px; /* 增大body内边距 */
+  overflow-y: auto;
+  flex-grow: 1;
+}
+
+/* --- 按钮通用样式 --- */
+.btn {
+  padding: 9px 16px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn-add { background-color: var(--primary-color); color: white; }
+.btn-execute { background-color: var(--secondary-color); color: white; }
+.btn-delete { background-color: var(--danger-color); color: white; font-size: 12px; padding: 5px 10px; }
+
+.actions {
+  display: flex;
+  gap: 12px; /* 增大按钮间距 */
+}
+
+/* --- 用例列表 --- */
+.test-case-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px; /* 增大列表项间距 */
 }
 
 .test-case-item {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 10px;
-  border: 1px solid #eee;
-  border-radius: 4px;
-  margin-bottom: 8px;
-  background-color: #f9f9f9;
+  gap: 15px;
+  padding: 15px; /* 增大列表项内边距 */
+  border: 1px solid #e8e8e8;
+  border-radius: 8px;
+  background-color: #fdfdfd;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.test-case-item:hover {
+  border-color: #d0d0d0;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
 }
 
-.test-case-label {
-  display: flex;
-  align-items: flex-start;
-  cursor: pointer;
-  flex: 1;
+.case-checkbox {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin-top: 2px; /* 微调对齐 */
+  align-self: flex-start;
 }
 
-.test-case-checkbox {
-  margin-right: 10px;
-  margin-top: 3px;
-}
-
-.test-case-info {
+.case-info {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px; /* 增大标题和描述的间距 */
+  flex-grow: 1;
+  overflow: hidden;
 }
 
-.test-case-description {
-  font-size: 12px;
+.case-name {
+  font-weight: 600;
+  font-size: 1.05rem; /* 稍微增大字体 */
+  color: #333;
+}
+
+.case-description {
+  font-size: 0.9rem; /* 稍微增大字体 */
   color: #666;
-  font-style: italic;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.test-case-steps-count {
-  font-size: 11px;
-  color: #888;
-}
-
-.btn-save, .btn-execute, .btn-refresh {
-  padding: 10px 15px;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-weight: bold;
-  transition: background-color 0.2s;
-}
-
-.btn-save {
-  background-color: #27ae60;
-  color: white;
-}
-
-.btn-save:hover:not(:disabled) {
-  background-color: #219a52;
-}
-
-.btn-save:disabled {
-  background-color: #ccc;
-  cursor: not-allowed;
-}
-
-.btn-execute {
-  background-color: #8e44ad;
-  color: white;
-  width: 100%;
-  padding: 12px;
-  font-size: 16px;
-}
-
-.btn-execute:hover:not(:disabled) {
-  background-color: #7d3c98;
-}
-
-.btn-execute:disabled {
-  background-color: #bdc3c7;
-  cursor: not-allowed;
-}
-
-.btn-refresh {
-  background-color: #f39c12;
-  color: white;
-}
-
-.btn-refresh:hover {
-  background-color: #e67e22;
-}
-
-.btn-delete-small {
-  background-color: #e74c3c;
-  color: white;
-  border: none;
-  border-radius: 4px;
-  padding: 4px 8px;
-  cursor: pointer;
-  font-size: 12px;
-}
-
-.btn-delete-small:hover {
-  background-color: #c0392b;
-}
-
-.loading, .no-test-cases {
+.loading-placeholder {
   text-align: center;
   color: #7f8c8d;
+  padding: 40px;
   font-style: italic;
-  padding: 20px;
+  font-size: 1.1rem;
 }
 
-.step { 
-  display: flex; 
-  gap: 10px; 
-  margin-bottom: 10px; 
-  align-items: center; 
+/* --- 日志区域 --- */
+.log-panel .panel-body {
+  padding: 0; /* 移除此处的padding以防止双滚动条 */
+  display: flex; /* 使用flex布局来根除溢出问题 */
 }
 
-.step input, .step select { 
-  padding: 8px; 
-  border: 1px solid #ddd; 
-  border-radius: 4px; 
-  font-size: 14px; 
-}
-
-.step input[type="text"] { 
-  flex: 1; 
-}
-
-.logs textarea {
+.log-textarea {
   width: 100%;
-  height: 300px;
+  flex-grow: 1; /* 自动填充剩余空间 */
   box-sizing: border-box;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  padding: 10px;
-  font-family: monospace;
-  background-color: #f5f5f5;
-  resize: vertical;
-}
-
-button {
-  padding: 10px 15px;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-weight: bold;
-  background-color: #42b983;
-  color: white;
-  transition: background-color 0.2s;
-}
-
-button:hover {
-  opacity: 0.9;
-}
-
-button:disabled {
-  background-color: #ccc;
-  cursor: not-allowed;
-}
-
-.btn-remove { 
-  background-color: #e74c3c; 
-}
-
-.btn-add { 
-  background-color: #3498db; 
-}
-
-.btn-primary {
-  background-color: #42b983;
-  font-size: 16px;
-  padding: 12px 20px;
-}
-
-.controls {
-  display: flex;
-  gap: 10px;
-  justify-content: center;
-}
-
-.controls button {
-  flex: 1;
-  max-width: 200px;
-}
-
-@media (max-width: 768px) {
-  #app {
-    margin: 10px;
-    padding: 0 10px;
-  }
-  
-  .controls {
-    flex-direction: column;
-  }
-  
-  .controls button {
-    max-width: none;
-  }
-  
-  .test-case-item {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-  }
+  border: none; /* 移除自身边框，融入面板 */
+  border-radius: 0;
+  padding: 15px;
+  font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+  background-color: transparent; /* 背景透明，使用父容器背景 */
+  resize: none;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  outline: none; /* 移除焦点时的轮廓 */
 }
 </style>
