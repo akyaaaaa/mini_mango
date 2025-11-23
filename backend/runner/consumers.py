@@ -4,7 +4,7 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from django.db import transaction
 
-from .models import Executor, TestCaseRun
+from .models import Executor, TestCaseRun,TestCase
 
 class TestConsumer(AsyncWebsocketConsumer):
     async def connect(self):
@@ -43,12 +43,19 @@ class TestConsumer(AsyncWebsocketConsumer):
                     status='pending',
                     test_case_id=test_case_id if test_case_id else None
                 )
-                
+
+                test_case_name = 'unknown'
+                if test_case_id:
+                    try:
+                        test_case = await database_sync_to_async(TestCase.objects.get)(pk=test_case_id)
+                        test_case_name = test_case.name
+                    except Exception as e:
+                        print(f"Error getting test case name: {e}")
                 # 使用 django_rq 将任务加入队列,这个default是写在settings.py中的
                 queue = django_rq.get_queue('default')
                 # enqueue(my_task_function),非阻塞。将一个 Python 函数（my_task_function）作为后台任务，异步提交到 Redis 队列中，由独立的 RQ Worker 进程稍后执行
                 # 创建“作业” (Job)：它将这个“函数路径字符串”和“打包好的参数”组合成一个“作业”对象。
-                queue.enqueue('tasks.run_test_from_redis', new_run.id, data['steps'])
+                queue.enqueue('tasks.run_test_from_redis', new_run.id, data['steps'],test_case_name)
                 
                 await self.send(text_data=json.dumps({
                     'type': 'task_created',

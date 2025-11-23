@@ -1,7 +1,7 @@
 <template>
   <div id="app-container">
     <header class="app-header">
-      <h1>Mini Mango</h1>
+      <h1>Mini Tester K</h1>
     </header>
 
     <main class="main-content">
@@ -22,7 +22,7 @@
           <div v-if="loadingTestCases" class="loading-placeholder">加载中...</div>
           <div v-else-if="testCases.length === 0" class="loading-placeholder">暂无测试用例</div>
           <div v-else class="test-case-list">
-            <div v-for="testCase in testCases" :key="testCase.id" class="test-case-item">
+            <div v-for="testCase in paginatedTestCases" :key="testCase.id" class="test-case-item">
               <input 
                 type="checkbox" 
                 :value="testCase.id" 
@@ -36,6 +36,21 @@
               <button @click="deleteTestCase(testCase.id)" class="btn-delete">删除</button>
             </div>
           </div>
+        </div>
+        <div class="panel-footer">
+            <div class="select-all-container">
+                <input type="checkbox" v-model="isAllOnPageSelected" id="select-all-checkbox" />
+                <label for="select-all-checkbox">勾选当前页</label>
+            </div>
+            <div class="pagination-controls">
+                <select v-model="itemsPerPage" class="items-per-page-select">
+                    <option :value="5">5条/页</option>
+                    <option :value="10">10条/页</option>
+                </select>
+                <button @click="prevPage" :disabled="currentPage === 1" class="btn-page">上一页</button>
+                <span>第 {{ currentPage }} / {{ totalPages || 1 }} 页</span>
+                <button @click="nextPage" :disabled="currentPage >= totalPages" class="btn-page">下一页</button>
+            </div>
         </div>
       </div>
 
@@ -60,7 +75,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import TestCaseModal from './components/TestCaseModal.vue';
 
 // Reactive State
@@ -71,6 +86,71 @@ const selectedTestCases = ref([]);
 const loadingTestCases = ref(false);
 const showNewCaseModal = ref(false);
 let socket = null;
+
+// --- Pagination State ---
+const currentPage = ref(1);
+const itemsPerPage = ref(5);
+
+// --- Computed Properties ---
+const totalPages = computed(() => {
+  if (testCases.value.length === 0) return 1;
+  return Math.ceil(testCases.value.length / itemsPerPage.value);
+});
+
+const paginatedTestCases = computed(() => {
+  const start = (currentPage.value - 1) * itemsPerPage.value;
+  const end = start + itemsPerPage.value;
+  return testCases.value.slice(start, end);
+});
+
+const isAllOnPageSelected = computed({
+  get() {
+    const visibleIds = paginatedTestCases.value.map(tc => tc.id);
+    if (visibleIds.length === 0) return false;
+    return visibleIds.every(id => selectedTestCases.value.includes(id));
+  },
+  set(value) {
+    selectAllOnPage(value);
+  }
+});
+
+// --- Methods ---
+
+const selectAllOnPage = (shouldSelect) => {
+  const visibleIds = paginatedTestCases.value.map(tc => tc.id);
+  
+  if (shouldSelect) {
+    const newSelected = [...new Set([...selectedTestCases.value, ...visibleIds])];
+    selectedTestCases.value = newSelected;
+  } else {
+    selectedTestCases.value = selectedTestCases.value.filter(id => !visibleIds.includes(id));
+  }
+};
+
+const prevPage = () => {
+  if (currentPage.value > 1) {
+    currentPage.value--;
+  }
+};
+
+const nextPage = () => {
+  if (currentPage.value < totalPages.value) {
+    currentPage.value++;
+  }
+};
+
+// Watcher to reset page on changing itemsPerPage
+watch(itemsPerPage, () => {
+  currentPage.value = 1;
+});
+
+// Watcher to adjust current page if it becomes invalid after data changes
+watch(totalPages, (newTotal) => {
+  if (currentPage.value > newTotal && newTotal > 0) {
+    currentPage.value = newTotal;
+  }
+});
+
 
 // --- API & WebSocket Methods ---
 
@@ -231,8 +311,6 @@ body {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  max-width: 1600px;
-  margin: 0 auto;
   padding: 0 25px; /* 增加左右边距 */
 }
 
@@ -263,11 +341,11 @@ body {
 }
 
 .test-case-panel {
-  flex: 1 1 45%; /* 调整基础宽度 */
+  flex: 1 1 55%; /* 调整基础宽度 */
 }
 
 .log-panel {
-  flex: 1 1 55%;
+  flex: 1 1 45%;
 }
 
 .panel-header {
@@ -309,7 +387,14 @@ body {
 }
 .btn-add { background-color: var(--primary-color); color: white; }
 .btn-execute { background-color: var(--secondary-color); color: white; }
-.btn-delete { background-color: var(--danger-color); color: white; font-size: 12px; padding: 5px 10px; }
+.btn-delete {
+  background-color: var(--danger-color);
+  color: white;
+  font-size: 12px;
+  padding: 5px 10px;
+  flex-shrink: 0; /* 防止按钮被压缩 */
+  align-self: flex-start; /* 按钮顶部对齐 */
+}
 
 .actions {
   display: flex;
@@ -325,13 +410,15 @@ body {
 
 .test-case-item {
   display: flex;
-  align-items: center;
+  align-items: center; /* 保持居中对齐 */
+  flex-wrap: nowrap; /* 禁止换行，确保水平布局 */
   gap: 15px;
   padding: 15px; /* 增大列表项内边距 */
   border: 1px solid #e8e8e8;
   border-radius: 8px;
   background-color: #fdfdfd;
   transition: box-shadow 0.2s ease, border-color 0.2s ease;
+  min-height: 60px; /* 设置最小高度，确保所有item高度一致 */
 }
 .test-case-item:hover {
   border-color: #d0d0d0;
@@ -352,12 +439,17 @@ body {
   gap: 5px; /* 增大标题和描述的间距 */
   flex-grow: 1;
   overflow: hidden;
+  min-width: 0; /* 允许flex子项缩小 */
 }
 
 .case-name {
   font-weight: 600;
   font-size: 1.05rem; /* 稍微增大字体 */
   color: #333;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%; /* 相对于父容器 */
 }
 
 .case-description {
@@ -395,5 +487,71 @@ body {
   font-size: 0.95rem;
   line-height: 1.6;
   outline: none; /* 移除焦点时的轮廓 */
+}
+
+/* --- Panel Footer & Pagination --- */
+.panel-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 20px;
+  border-top: 1px solid var(--light-gray);
+  flex-shrink: 0;
+  background-color: #f9fafb;
+  flex-wrap: wrap;
+  gap: 15px;
+}
+
+.select-all-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: #333;
+}
+
+.select-all-container label {
+  white-space: nowrap;
+}
+
+#select-all-checkbox {
+  width: 16px;
+  height: 16px;
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.items-per-page-select {
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--medium-gray);
+  background-color: var(--white-color);
+}
+
+.btn-page {
+  padding: 5px 12px;
+  border: 1px solid var(--medium-gray);
+  border-radius: 6px;
+  background-color: var(--white-color);
+  cursor: pointer;
+  transition: background-color 0.2s;
+  white-space: nowrap;
+}
+.btn-page:hover:not(:disabled) {
+  background-color: #f0f0f0;
+}
+.btn-page:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pagination-controls span {
+  font-size: 0.9rem;
+  color: #666;
+  white-space: nowrap;
 }
 </style>

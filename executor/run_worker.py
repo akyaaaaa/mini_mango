@@ -56,13 +56,17 @@ async def worker_main():
 
         if job_tuple:
             job, queue = job_tuple # 解压元组以获取作业对象
-            print(f"Dequeued job {job.id}. Launching as a concurrent task. (Concurrent tasks: {MAX_CONCURRENT_TASKS - semaphore._value})")
             
-            # 将实际工作包装在单独的协程中
-            task = asyncio.create_task(run_job_wrapper(job, semaphore))
+            # 从 job.args 中提取用例名称
+            test_case_name = job.args[2] if len(job.args) > 2 else 'unknown'
+            
+            print(f"Dequeued job {job.id} (TestCase: {test_case_name}). Launching as a concurrent task. (Concurrent tasks: {MAX_CONCURRENT_TASKS - semaphore._value})")
+            
+            # 将实际工作包装在单独的协程中, 并传递 test_case_name
+            task = asyncio.create_task(run_job_wrapper(job, semaphore, test_case_name))
             running_tasks.add(task)
             # `add_done_callback(callback)` 在任务完成时自动调用指定的函数
-            # 回调函数接收一个参数：完成的任务对象本身，等价于running_tasks.discard(task),即完成后自动从running_tasks删去
+            # 回调函数接收一个参数：完成的任务对象本身，等价于running_tasks.discard(task),即完成后自动从running_tasks.discard(task)删去
             task.add_done_callback(running_tasks.discard)
         else:
             # 如果 dequeue_any 返回 None （例如超时，即使我们将其设置为无限期阻塞），
@@ -71,7 +75,7 @@ async def worker_main():
             await asyncio.sleep(1)
 
 
-async def run_job_wrapper(job, semaphore: asyncio.Semaphore):
+async def run_job_wrapper(job, semaphore: asyncio.Semaphore, test_case_name='unknown'):
     """
     A wrapper that executes the job and ensures the semaphore is released.
     """
@@ -81,13 +85,13 @@ async def run_job_wrapper(job, semaphore: asyncio.Semaphore):
     except Exception:
         # 如果任务失败，我们最好将其移至失败队列。
         # 现在，我们只打印错误。
-        print(f"!!! Job {job.id} failed. See traceback below. !!!")
+        print(f"!!! Job {job.id} (TestCase: {test_case_name}) failed. See traceback below. !!!")
         traceback.print_exc()
         # 如果您手动执行此操作，您可能需要在此处使用 job.set_status('failed')
     finally:
         # 重要提示：任务完成后始终释放信号量
         semaphore.release()
-        print(f"Finished job {job.id}. Released semaphore. (Concurrent tasks: {MAX_CONCURRENT_TASKS - semaphore._value})")
+        print(f"Finished job {job.id} (TestCase: {test_case_name}). Released semaphore. (Concurrent tasks: {MAX_CONCURRENT_TASKS - semaphore._value})")
 
 
 if __name__ == "__main__":
