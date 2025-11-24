@@ -2,3 +2,4 @@ websockets==12.0
 playwright==1.44.0
 rq
 redis
+websockets

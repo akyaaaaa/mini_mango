@@ -1,3 +1,4 @@
+from django.utils import timezone
 import json
 import django_rq
 from channels.generic.websocket import AsyncWebsocketConsumer
@@ -9,7 +10,7 @@ from .models import Executor, TestCaseRun,TestCase
 class TestConsumer(AsyncWebsocketConsumer):
     async def connect(self):
         self.role = self.scope['url_route']['kwargs'].get('role')
-        
+        self.worker_id = self.scope['url_route']['kwargs'].get('worker_id')
         if self.role == 'frontend':
             self.group_name = 'frontend_group'
             await self.channel_layer.group_add(
@@ -18,6 +19,13 @@ class TestConsumer(AsyncWebsocketConsumer):
             )
             await self.accept()
             print(f"'{self.role}' client connected and joined '{self.group_name}'.")
+        # 如果执行器连接
+        elif self.worker_id:
+            self.role = 'executor'
+            # 在数据库中将此执行器标记为 'online'
+            await self.update_executor_status('online')
+            await self.accept()
+            print(f"Executor '{self.worker_id}' connected and set to online.")
         else:
             await self.close()
             return
@@ -29,6 +37,10 @@ class TestConsumer(AsyncWebsocketConsumer):
                 self.group_name,
                 self.channel_name
             )
+        elif hasattr(self, 'role') and self.role == 'executor':
+            # 执行器断开连接，将其标记为 'offline'
+            await self.update_executor_status('offline')
+            print(f"Executor '{self.worker_id}' disconnected and set to offline.")
 
     async def receive(self, text_data=None, bytes_data=None):
         data = json.loads(text_data)
@@ -80,4 +92,18 @@ class TestConsumer(AsyncWebsocketConsumer):
         """
         if self.role == 'frontend':
             await self.send(text_data=json.dumps(event))
+    
+     # --- 新增的数据库操作方法 ---
+    @database_sync_to_async
+    def update_executor_status(self, status):
+         # 使用 update_or_create 来创建或更新执行器记录
+         executor, created = Executor.objects.update_or_create(
+             worker_id=self.worker_id,
+             defaults={
+                 'status': status,
+                 'last_seen': timezone.now() # last_seen 会自动更新，这里是显式更新
+             }
+         )
+         if created:
+             print(f"New executor '{self.worker_id}' registered in the database.")
 

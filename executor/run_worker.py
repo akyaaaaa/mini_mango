@@ -4,7 +4,10 @@ from rq import Queue
 from redis import Redis
 import tasks
 import traceback
-
+import websockets 
+import os         
+import socket     
+import argparse
 # ---配置---
 # 并发限制：同时运行的浏览器数量。
 # 根据您机器的 CPU 和 RAM 进行调整。
@@ -16,7 +19,22 @@ REDIS_PORT = 14866
 REDIS_PASSWORD = 'EhYaj5toT2CGKHiIFwgDQ7SPt9FLC2oU'
 REDIS_DB = 0
 
-# ---工人实施---
+
+ # --- 新增: WebSocket 连接管理 ---
+async def manage_websocket_connection(worker_id):
+     # 使用您的模型主键 worker_id 构建 URL
+     uri = f"ws://127.0.0.1:8000/ws/runner/executor/{worker_id}/"
+     while True:
+         try:
+             async with websockets.connect(uri) as websocket:
+                 print(f"Successfully connected to WebSocket: {uri}")
+                 # 等待连接关闭，如果关闭则会触发外层的重连逻辑
+                 await websocket.wait_closed()
+         except Exception as e:
+             print(f"WebSocket connection failed: {e}. Retrying in 5 seconds...")
+             await asyncio.sleep(5)
+
+# ---worker---
 
 async def worker_main():
     """
@@ -95,7 +113,30 @@ async def run_job_wrapper(job, semaphore: asyncio.Semaphore, test_case_name='unk
 
 
 if __name__ == "__main__":
+    # 步骤1: 设置命令行参数解析器
+    parser = argparse.ArgumentParser(description="Run a Mini Mango Executor Worker.")
+    parser.add_argument(
+        '--name',
+        type=str,
+        required=True,  # 设为必需参数，强制为每个 worker 命名
+        help="A unique name for this worker instance (e.g., 'worker-alpha')."
+    )
+    args = parser.parse_args()
+    # 步骤2: 基于主机名和传入的 name 生成 worker_id
+    hostname = socket.gethostname()
+    
+    worker_id = f"{hostname}-{args.name}"
+    print(f"--- Starting Executor with Worker ID: {worker_id} ---")
+
+    # 步骤3: 启动主逻辑，loop为事件循环器
+    loop = asyncio.get_event_loop()
     try:
-        asyncio.run(worker_main())
+        # 并行运行 worker 逻辑和 WebSocket 管理逻辑run_until_complete意思是等待两个任务完成，实际上会无限循环
+        loop.run_until_complete(
+            asyncio.gather(
+                manage_websocket_connection(worker_id),
+                worker_main()
+            )
+        )
     except KeyboardInterrupt:
-        print("\n--- Worker shutting down ---")
+        print(f"\n--- Executor {worker_id} shutting down ---")
