@@ -20,27 +20,87 @@ REDIS_PASSWORD = 'EhYaj5toT2CGKHiIFwgDQ7SPt9FLC2oU'
 REDIS_DB = 0
 
 
- # --- 新增: WebSocket 连接管理 ---
+# --- WebSocket 连接管理（包含心跳机制） ---
 async def manage_websocket_connection(worker_id):
-     # 使用您的模型主键 worker_id 构建 URL
-     uri = f"ws://127.0.0.1:8000/ws/runner/executor/{worker_id}/"
-     while True:
-         try:
-             async with websockets.connect(uri) as websocket:
-                 print(f"Successfully connected to WebSocket: {uri}")
-                 # 等待连接关闭，如果关闭则会触发外层的重连逻辑
-                 await websocket.wait_closed()
-         except Exception as e:
-             print(f"WebSocket connection failed: {e}. Retrying in 5 seconds...")
-             await asyncio.sleep(5)
+    """
+    管理执行器与后端的 WebSocket 连接
+    
+    功能：
+    1. 建立并维护 WebSocket 连接
+    2. 定期发送心跳消息（每10秒）
+    3. 连接断开时自动重连
+    
+    心跳的作用：
+    - 让后端知道执行器还活着
+    - 更新数据库中的 last_seen 时间
+    - 前端可以根据心跳判断执行器是否在线
+    """
+    # 使用 worker_id 构建 WebSocket URL
+    uri = f"ws://127.0.0.1:8000/ws/runner/executor/{worker_id}/"
+    
+    while True:
+        try:
+            async with websockets.connect(uri) as websocket:
+                print(f"✓ Successfully connected to WebSocket: {uri}")
+                
+                # 启动心跳任务
+                # 创建一个后台任务，定期发送心跳
+                heartbeat_task = asyncio.create_task(send_heartbeat(websocket))
+                
+                try:
+                    # 等待连接关闭
+                    # 如果连接断开，会抛出异常，触发重连逻辑
+                    await websocket.wait_closed()
+                finally:
+                    # 连接关闭时，取消心跳任务
+                    heartbeat_task.cancel()
+                    try:
+                        await heartbeat_task
+                    except asyncio.CancelledError:
+                        pass
+                        
+        except Exception as e:
+            print(f"✗ WebSocket connection failed: {e}. Retrying in 5 seconds...")
+            await asyncio.sleep(5)
+
+
+async def send_heartbeat(websocket):
+    """
+    定期发送心跳消息
+    
+    心跳间隔：10秒
+    后端超时判断：30秒（如果30秒没收到心跳，认为离线）
+    """
+    import json
+    
+    while True:
+        try:
+            # 每10秒发送一次心跳
+            await asyncio.sleep(10)
+            
+            # 发送心跳消息
+            await websocket.send(json.dumps({
+                'type': 'heartbeat',
+                'timestamp': asyncio.get_event_loop().time()
+            }))
+            
+            print("♥ Heartbeat sent")
+            
+        except Exception as e:
+            print(f"✗ Failed to send heartbeat: {e}")
+            break  # 如果发送失败，退出心跳循环
 
 # ---worker---
 
-async def worker_main():
+async def worker_main(worker_id):
     """
     我们的自定义异步工作线程的主要入口点。
+    
+    参数：
+    - worker_id: 执行器的唯一标识符
     """
     print("--- Custom Async Worker Started ---")
+    print(f"Worker ID: {worker_id}")
     print(f"Concurrency limit: {MAX_CONCURRENT_TASKS}")
 
     # 连接到 RQ 使用的同一个 Redis DB
@@ -80,8 +140,8 @@ async def worker_main():
             
             print(f"Dequeued job {job.id} (TestCase: {test_case_name}). Launching as a concurrent task. (Concurrent tasks: {MAX_CONCURRENT_TASKS - semaphore._value})")
             
-            # 将实际工作包装在单独的协程中, 并传递 test_case_name
-            task = asyncio.create_task(run_job_wrapper(job, semaphore, test_case_name))
+            # 将实际工作包装在单独的协程中, 并传递 test_case_name 和 worker_id
+            task = asyncio.create_task(run_job_wrapper(job, semaphore, test_case_name, worker_id))
             running_tasks.add(task)
             # `add_done_callback(callback)` 在任务完成时自动调用指定的函数
             # 回调函数接收一个参数：完成的任务对象本身，等价于running_tasks.discard(task),即完成后自动从running_tasks.discard(task)删去
@@ -93,13 +153,19 @@ async def worker_main():
             await asyncio.sleep(1)
 
 
-async def run_job_wrapper(job, semaphore: asyncio.Semaphore, test_case_name='unknown'):
+async def run_job_wrapper(job, semaphore: asyncio.Semaphore, test_case_name='unknown', worker_id=None):
     """
-    A wrapper that executes the job and ensures the semaphore is released.
+    任务执行包装器，确保信号量被正确释放
+    
+    参数：
+    - job: RQ 任务对象
+    - semaphore: 并发控制信号量
+    - test_case_name: 测试用例名称
+    - worker_id: 执行器ID
     """
     try:
-        # 实际异步任务执行
-        await tasks.run_test_from_redis(job.id, *job.args, **job.kwargs)
+        # 实际异步任务执行，传递 worker_id
+        await tasks.run_test_from_redis(job.id, *job.args, worker_id=worker_id, **job.kwargs)
     except Exception:
         # 如果任务失败，我们最好将其移至失败队列。
         # 现在，我们只打印错误。
@@ -131,11 +197,12 @@ if __name__ == "__main__":
     # 步骤3: 启动主逻辑，loop为事件循环器
     loop = asyncio.get_event_loop()
     try:
-        # 并行运行 worker 逻辑和 WebSocket 管理逻辑run_until_complete意思是等待两个任务完成，实际上会无限循环
+        # 并行运行 worker 逻辑和 WebSocket 管理逻辑
+        # run_until_complete 意思是等待两个任务完成，实际上会无限循环
         loop.run_until_complete(
             asyncio.gather(
                 manage_websocket_connection(worker_id),
-                worker_main()
+                worker_main(worker_id)  # 传递 worker_id
             )
         )
     except KeyboardInterrupt:

@@ -5,6 +5,31 @@
     </header>
 
     <main class="main-content">
+      <!-- 执行器状态面板 -->
+      <div class="panel executor-panel">
+        <div class="panel-header">
+          <h2>在线执行器</h2>
+          <button @click="refreshExecutors" class="btn btn-refresh">刷新</button>
+        </div>
+        <div class="panel-body">
+          <div v-if="loadingExecutors" class="loading-placeholder">加载中...</div>
+          <div v-else-if="executors.length === 0" class="loading-placeholder">暂无在线执行器</div>
+          <div v-else class="executor-list">
+            <div v-for="executor in executors" :key="executor.worker_id" class="executor-item" :class="{'executor-online': executor.status === 'online', 'executor-offline': executor.status === 'offline'}">
+              <div class="executor-status-icon">
+                <span v-if="executor.status === 'online'" class="status-dot online">●</span>
+                <span v-else class="status-dot offline">●</span>
+              </div>
+              <div class="executor-info">
+                <strong class="executor-name">{{ executor.name }}</strong>
+                <span class="executor-tasks">{{ executor.running_tasks }} 个任务执行中</span>
+                <span class="executor-last-seen">最后心跳: {{ formatTime(executor.last_seen) }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- 用例面板 -->
       <div class="panel test-case-panel">
         <div class="panel-header">
@@ -78,13 +103,18 @@
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import TestCaseModal from './components/TestCaseModal.vue';
 
-// Reactive State
+// ========== Reactive State ==========
 const logs = ref('');
 const isConnected = ref(false);
 const testCases = ref([]);
 const selectedTestCases = ref([]);
 const loadingTestCases = ref(false);
 const showNewCaseModal = ref(false);
+
+// 新增：执行器相关状态
+const executors = ref([]);  // 执行器列表
+const loadingExecutors = ref(false);  // 加载状态
+
 let socket = null;
 
 // --- Pagination State ---
@@ -152,7 +182,46 @@ watch(totalPages, (newTotal) => {
 });
 
 
-// --- API & WebSocket Methods ---
+// ========== API & WebSocket Methods ==========
+
+/**
+ * 格式化时间显示
+ * 将 ISO 时间字符串转换为相对时间（如"3秒前"、"2分钟前"）
+ */
+const formatTime = (isoString) => {
+  const date = new Date(isoString);
+  const now = new Date();
+  const diffMs = now - date;
+  const diffSec = Math.floor(diffMs / 1000);
+  
+  if (diffSec < 60) return `${diffSec}秒前`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}分钟前`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour}小时前`;
+  const diffDay = Math.floor(diffHour / 24);
+  return `${diffDay}天前`;
+};
+
+/**
+ * 刷新执行器列表
+ * 通过 WebSocket 向后端请求最新的执行器状态
+ */
+const refreshExecutors = () => {
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    logs.value += '!!! WebSocket 未连接，无法获取执行器列表\n';
+    return;
+  }
+  
+  loadingExecutors.value = true;
+  
+  // 向后端发送获取执行器列表的请求
+  socket.send(JSON.stringify({
+    type: 'get_executors'
+  }));
+  
+  logs.value += '>>> 正在刷新执行器列表...\n';
+};
 
 const loadTestCases = async () => {
   try {
@@ -236,27 +305,54 @@ const runSelectedTestCases = () => {
   });
 };
 
+/**
+ * 建立 WebSocket 连接
+ * 
+ * 功能：
+ * 1. 连接到后端 WebSocket 服务
+ * 2. 处理各种类型的消息（任务创建、状态更新、执行器列表等）
+ * 3. 自动重连机制
+ */
 const connectWebSocket = () => {
   socket = new WebSocket('ws://127.0.0.1:8000/ws/runner/frontend/');
 
   socket.onopen = () => {
     isConnected.value = true;
     logs.value += '>>> WebSocket 连接成功！\n';
+    
+    // 连接成功后，立即获取执行器列表
+    refreshExecutors();
   };
 
   socket.onmessage = (event) => {
     const data = JSON.parse(event.data);
+    
+    // 根据消息类型进行不同处理
     switch (data.type) {
       case 'task_created':
+        // 任务创建成功
         logs.value += `[任务创建] ${data.message}\n`;
         break;
+        
       case 'status_update':
+        // 任务执行状态更新（来自执行器）
         logs.value += `[任务 ${data.test_run_id} 状态] ${data.message}\n`;
         break;
+        
       case 'task_finished_notification':
+        // 任务完成或失败通知
         logs.value += `[任务 ${data.test_run_id} 结束] 状态: ${data.status}, 消息: ${data.message}\n`;
         break;
+        
+      case 'executors_list':
+        // 接收到执行器列表
+        executors.value = data.executors;
+        loadingExecutors.value = false;
+        logs.value += `>>> 执行器列表已更新，当前在线: ${data.executors.filter(e => e.status === 'online').length} 个\n`;
+        break;
+        
       default:
+        // 未知消息类型
         logs.value += `[未知消息] ${event.data}\n`;
     }
   };
@@ -272,11 +368,19 @@ const connectWebSocket = () => {
   };
 };
 
-// --- Lifecycle Hooks ---
+// ========== Lifecycle Hooks ==========
 onMounted(() => {
   logs.value = '>>> 正在连接到后端...\n';
-  connectWebSocket();
-  loadTestCases();
+  connectWebSocket();  // 建立 WebSocket 连接
+  loadTestCases();     // 加载测试用例列表
+  
+  // 设置定时器，每30秒自动刷新执行器列表
+  // 这样可以及时发现执行器上线/离线
+  setInterval(() => {
+    if (isConnected.value) {
+      refreshExecutors();
+    }
+  }, 30000);  // 30秒
 });
 
 onBeforeUnmount(() => {
@@ -323,7 +427,7 @@ body {
 
 .main-content {
   display: flex;
-  gap: 25px; /* 增大面板间距 */
+  gap: 20px; /* 面板间距 */
   flex-grow: 1;
   overflow: hidden;
   padding-bottom: 25px;
@@ -340,12 +444,20 @@ body {
   overflow: hidden;
 }
 
-.test-case-panel {
-  flex: 1 1 55%; /* 调整基础宽度 */
+/* 执行器面板 - 左侧窄列 */
+.executor-panel {
+  flex: 0 0 250px; /* 固定宽度 250px */
+  min-width: 200px;
 }
 
+/* 测试用例面板 - 中间 */
+.test-case-panel {
+  flex: 1 1 50%;
+}
+
+/* 日志面板 - 右侧 */
 .log-panel {
-  flex: 1 1 45%;
+  flex: 1 1 35%;
 }
 
 .panel-header {
@@ -387,6 +499,7 @@ body {
 }
 .btn-add { background-color: var(--primary-color); color: white; }
 .btn-execute { background-color: var(--secondary-color); color: white; }
+.btn-refresh { background-color: #95a5a6; color: white; font-size: 0.85rem; padding: 6px 12px; }
 .btn-delete {
   background-color: var(--danger-color);
   color: white;
@@ -553,5 +666,84 @@ body {
   font-size: 0.9rem;
   color: #666;
   white-space: nowrap;
+}
+
+/* ========== 执行器列表样式 ========== */
+.executor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.executor-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #e8e8e8;
+  border-radius: 8px;
+  background-color: #fdfdfd;
+  transition: all 0.2s ease;
+}
+
+.executor-item:hover {
+  border-color: #d0d0d0;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+}
+
+/* 在线状态 - 绿色边框 */
+.executor-item.executor-online {
+  border-left: 3px solid #27ae60;
+}
+
+/* 离线状态 - 灰色边框 */
+.executor-item.executor-offline {
+  border-left: 3px solid #95a5a6;
+  opacity: 0.6;
+}
+
+.executor-status-icon {
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+
+.status-dot {
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.status-dot.online {
+  color: #27ae60; /* 绿色 */
+}
+
+.status-dot.offline {
+  color: #95a5a6; /* 灰色 */
+}
+
+.executor-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-grow: 1;
+  min-width: 0;
+}
+
+.executor-name {
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: #333;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.executor-tasks {
+  font-size: 0.85rem;
+  color: #666;
+}
+
+.executor-last-seen {
+  font-size: 0.75rem;
+  color: #999;
 }
 </style>
